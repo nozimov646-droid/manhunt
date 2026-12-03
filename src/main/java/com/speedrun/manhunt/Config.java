@@ -15,7 +15,8 @@ public class Config {
         VALUES.put("jamUses", 2);          // сколько раз может отключить компас
         VALUES.put("skewDuration", 60);    // сек: длительность сбива
         VALUES.put("jamDuration", 60);     // сек: длительность отключения
-        VALUES.put("skewMaxAngle", 35);    // градусы: макс. отклонение (мин. = половина)
+        VALUES.put("skewMaxAngle", 35);
+        VALUES.put("hudAlways", 0);        // 1 = спидраннер всегда видит компас охотника, 0 = только при «Сбить курс»    // градусы: макс. отклонение (мин. = половина)
     }
 
     public static int get(String key) {

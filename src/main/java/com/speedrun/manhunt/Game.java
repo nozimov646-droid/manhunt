@@ -1,7 +1,10 @@
 package com.speedrun.manhunt;
 
-import net.minecraft.component.DataComponentTypes;
-import net.minecraft.component.type.LodestoneTrackerComponent;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtHelper;
+import net.minecraft.network.PacketByteBuf;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.boss.dragon.EnderDragonEntity;
 import net.minecraft.entity.effect.StatusEffectInstance;
@@ -21,7 +24,6 @@ import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.TypedActionResult;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.GlobalPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 
@@ -34,12 +36,15 @@ public class Game {
 
     static final Map<UUID, Vec3d> frozen = new HashMap<>();
     static final Map<RegistryKey<World>, BlockPos> runnerPos = new HashMap<>();
+    // куда сейчас показывает компас каждого охотника (последний ПКМ)
+    record Target(RegistryKey<World> dim, BlockPos pos) {}
+    static final Map<UUID, Target> hunterTarget = new HashMap<>();
     // несуществующее измерение -> компас крутится
-    static final RegistryKey<World> JAMMED_DIM = RegistryKey.of(RegistryKeys.WORLD, Identifier.of("manhunt", "void"));
+    static final RegistryKey<World> JAMMED_DIM = RegistryKey.of(RegistryKeys.WORLD, new Identifier("manhunt", "void"));
 
     static int tick;
     static int runnerReleaseAt, hunterReleaseAt, compassAt;
-    static int skewLeft, jamLeft, skewUntil, jamUntil;
+    static int skewUntil, jamUntil;
     static double skewAngle;
 
     public static boolean isFrozen(PlayerEntity p) {
@@ -61,12 +66,11 @@ public class Game {
         runnerReleaseAt = Config.get("countdown") * 20;
         hunterReleaseAt = runnerReleaseAt + Config.get("hunterRelease") * 20;
         compassAt = hunterReleaseAt + Config.get("compassDelay") * 20;
-        skewLeft = Config.get("skewUses");
-        jamLeft = Config.get("jamUses");
         skewUntil = 0;
         jamUntil = 0;
         frozen.clear();
         runnerPos.clear();
+        hunterTarget.clear();
         runnerPos.put(r.getWorld().getRegistryKey(), r.getBlockPos());
 
         frozen.put(r.getUuid(), r.getPos());
@@ -75,6 +79,7 @@ public class Game {
             h.addStatusEffect(new StatusEffectInstance(StatusEffects.BLINDNESS, hunterReleaseAt + 20, 0, false, false, false));
             giveCompass(h);
         }
+        giveRunnerItems(r);
         running = true;
         s.getPlayerManager().broadcast(Text.literal("Охота началась! Отсчёт: " + Config.get("countdown") + " сек.")
                 .formatted(Formatting.GOLD), false);
@@ -87,6 +92,7 @@ public class Game {
             p.removeStatusEffect(StatusEffects.BLINDNESS);
         }
         frozen.clear();
+        hunterTarget.clear();
         s.getPlayerManager().broadcast(msg, false);
     }
 
@@ -155,6 +161,29 @@ public class Game {
         if (tick == compassAt) {
             s.getPlayerManager().broadcast(Text.literal("Компасы охотников активны!").formatted(Formatting.GOLD), false);
         }
+        // HUD спидраннера: компас охотника (куда он сейчас показывает)
+        if (r != null && tick >= runnerReleaseAt && tick % 5 == 0
+                && (tick < skewUntil || Config.get("hudAlways") == 1)) {
+            Target best = null;
+            double bestDist = Double.MAX_VALUE;
+            for (ServerPlayerEntity h : onlineHunters(s)) {
+                Target t = hunterTarget.get(h.getUuid());
+                if (t == null || !t.dim().equals(r.getWorld().getRegistryKey())) continue;
+                if (!h.getWorld().getRegistryKey().equals(r.getWorld().getRegistryKey())) continue;
+                double d = h.squaredDistanceTo(r);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = t;
+                }
+            }
+            if (best != null) {
+                PacketByteBuf buf = PacketByteBufs.create();
+                buf.writeInt(best.pos().getX());
+                buf.writeInt(best.pos().getY());
+                buf.writeInt(best.pos().getZ());
+                ServerPlayNetworking.send(r, CompassPayload.CHANNEL, buf);
+            }
+        }
         tick++;
     }
 
@@ -189,23 +218,32 @@ public class Game {
             target = new BlockPos((int) Math.round(sp.getX() + rx), target.getY(), (int) Math.round(sp.getZ() + rz));
         }
         setTracker(st, w.getRegistryKey(), target);
+        hunterTarget.put(sp.getUuid(), new Target(w.getRegistryKey(), target));
         sp.sendMessage(Text.literal("Компас обновлён").formatted(Formatting.GREEN), true);
         return TypedActionResult.success(st);
     }
 
     static void setTracker(ItemStack st, RegistryKey<World> dim, BlockPos pos) {
-        st.set(DataComponentTypes.LODESTONE_TRACKER,
-                new LodestoneTrackerComponent(Optional.of(GlobalPos.create(dim, pos)), false));
+        NbtCompound nbt = st.getOrCreateNbt();
+        nbt.put("LodestonePos", NbtHelper.fromBlockPos(pos));
+        nbt.putString("LodestoneDimension", dim.getValue().toString());
+        nbt.putBoolean("LodestoneTracked", false);
     }
 
     static void giveCompass(ServerPlayerEntity p) {
         ItemStack c = new ItemStack(Items.COMPASS);
-        c.set(DataComponentTypes.CUSTOM_NAME, Text.literal("Трекер").formatted(Formatting.RED));
+        c.setCustomName(Text.literal("Трекер").formatted(Formatting.RED));
         setTracker(c, JAMMED_DIM, BlockPos.ORIGIN);
         p.giveItemStack(c);
     }
 
-    // ---------------------------------------------------------------- способности спидраннера
+    // ---------------------------------------------------------------- способности спидраннера (предметы)
+
+    static void giveRunnerItems(ServerPlayerEntity r) {
+        int a = Config.get("skewUses"), b = Config.get("jamUses");
+        if (a > 0) r.giveItemStack(new ItemStack(ModItems.SKEW, a));
+        if (b > 0) r.giveItemStack(new ItemStack(ModItems.JAM, b));
+    }
 
     private static String perkCheck(ServerPlayerEntity p) {
         if (!running) return "Игра не идёт";
@@ -214,28 +252,26 @@ public class Game {
         return null;
     }
 
+    /** @return текст ошибки или null (тогда предмет тратится) */
     public static String useSkew(ServerPlayerEntity p) {
         String err = perkCheck(p);
         if (err != null) return err;
-        if (skewLeft <= 0) return "Зарядов «Сбить курс» не осталось";
         if (tick < skewUntil) return "«Сбить курс» уже активно";
-        skewLeft--;
         skewUntil = tick + Config.get("skewDuration") * 20;
         double max = Config.get("skewMaxAngle");
         double a = max / 2 + Math.random() * (max / 2);
         skewAngle = Math.toRadians(Math.random() < 0.5 ? a : -a);
-        p.sendMessage(Text.literal("Компасы охотников врут на " + Config.get("skewDuration")
-                + " сек. Осталось зарядов: " + skewLeft).formatted(Formatting.AQUA), false);
+        p.sendMessage(Text.literal("Компасы охотников врут " + Config.get("skewDuration") + " сек.")
+                .formatted(Formatting.AQUA), true);
         return null;
     }
 
     public static String useJam(ServerPlayerEntity p) {
         String err = perkCheck(p);
         if (err != null) return err;
-        if (jamLeft <= 0) return "Зарядов «Отключить компас» не осталось";
-        if (tick < jamUntil) return "Компас уже отключён";
-        jamLeft--;
+        if (tick < jamUntil) return "Компасы уже отключены";
         jamUntil = tick + Config.get("jamDuration") * 20;
+        hunterTarget.clear();
         for (ServerPlayerEntity h : onlineHunters(p.getServer())) {
             for (int i = 0; i < h.getInventory().size(); i++) {
                 ItemStack st = h.getInventory().getStack(i);
@@ -243,8 +279,8 @@ public class Game {
             }
             h.sendMessage(Text.literal("Компас потерял сигнал!").formatted(Formatting.RED), true);
         }
-        p.sendMessage(Text.literal("Компасы отключены на " + Config.get("jamDuration")
-                + " сек. Осталось зарядов: " + jamLeft).formatted(Formatting.AQUA), false);
+        p.sendMessage(Text.literal("Компасы отключены на " + Config.get("jamDuration") + " сек.")
+                .formatted(Formatting.AQUA), true);
         return null;
     }
 

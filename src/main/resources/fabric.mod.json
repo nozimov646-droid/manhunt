@@ -7,12 +7,13 @@
   "authors": ["you"],
   "environment": "*",
   "entrypoints": {
-    "main": ["com.speedrun.manhunt.ManhuntMod"]
+    "main": ["com.speedrun.manhunt.ManhuntMod"],
+    "client": ["com.speedrun.manhunt.ManhuntClient"]
   },
   "depends": {
-    "fabricloader": ">=0.16.0",
-    "minecraft": "~1.21.1",
-    "java": ">=21",
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.20.1",
+    "java": ">=17",
     "fabric-api": "*"
   }
 }

@@ -22,6 +22,7 @@ public class ManhuntMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        ModItems.init();
         ServerTickEvents.END_SERVER_TICK.register(Game::tick);
         UseItemCallback.EVENT.register(Game::onUse);
         UseBlockCallback.EVENT.register((p, w, h, hit) -> Game.isFrozen(p) ? ActionResult.FAIL : ActionResult.PASS);
@@ -73,18 +74,6 @@ public class ManhuntMod implements ModInitializer {
                 }
                 Game.end(ctx.getSource().getServer(), Text.literal("Игра остановлена"));
                 return 1;
-            }));
-
-            // способности спидраннера
-            root.then(CommandManager.literal("skew").executes(ctx -> {
-                String err = Game.useSkew(ctx.getSource().getPlayerOrThrow());
-                if (err != null) ctx.getSource().sendError(Text.literal(err));
-                return err == null ? 1 : 0;
-            }));
-            root.then(CommandManager.literal("jam").executes(ctx -> {
-                String err = Game.useJam(ctx.getSource().getPlayerOrThrow());
-                if (err != null) ctx.getSource().sendError(Text.literal(err));
-                return err == null ? 1 : 0;
             }));
 
             // настройки: /manhunt config <ключ> [значение]
