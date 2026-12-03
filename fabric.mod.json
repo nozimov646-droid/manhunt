@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "manhunt_speedrunner",
+  "version": "${version}",
+  "name": "Manhunt Speedrunner",
+  "description": "Спидраннер против охотников с компасами, стартовым отсчётом и способностями.",
+  "authors": ["you"],
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.speedrun.manhunt.ManhuntMod"],
+    "client": ["com.speedrun.manhunt.ManhuntClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.20.1",
+    "java": ">=17",
+    "fabric-api": "*"
+  }
+}
